@@ -15,6 +15,12 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
+let failures = 0
+const check = (label, cond, extra = '') => {
+  if (cond) console.log(`  ✓ ${label}`)
+  else { failures++; console.error(`  ✗ ${label} ${extra}`) }
+}
+
 const BUNDLE = join(process.cwd(), 'lib', 'client.js')
 /** Dev fixtures ship inside the package (excluded from the npm tarball). */
 const FIXTURES = fileURLToPath(new URL('../fixtures/prompts/', import.meta.url)).replace(/\/$/, '')
@@ -62,8 +68,20 @@ const primitives = {
 // ── fake DOM for the style-injection guard ───────────────────────────────
 const styleTags = []
 const fakeDocument = {
-  querySelector: () => null,
-  createElement: () => ({ dataset: {}, set textContent(v) { this._text = v }, get textContent() { return this._text } }),
+  // Real lookup by data-plugin-css so duplicate/refresh behaviour is observable.
+  querySelector: (selector) => {
+    const match = /^style\[data-plugin-css="(.*)"\]$/.exec(selector)
+    if (match === null) return null
+    return styleTags.find((tag) => tag.dataset.pluginCss === match[1]) ?? null
+  },
+  createElement: () => {
+    const tag = { dataset: {} }
+    Object.defineProperty(tag, 'textContent', {
+      get: () => tag._text ?? '',
+      set: (value) => { tag._text = value },
+    })
+    return tag
+  },
   head: { appendChild: (tag) => styleTags.push(tag) },
 }
 
@@ -105,6 +123,8 @@ const fakeCtx = {
   },
 }
 mod.apply(fakeCtx)
+check('styles injected on activation (composer needs no Settings visit)', styleTags.length === 1, String(styleTags.length))
+check('pill styles present in the stylesheet', String(styleTags[0]?.textContent ?? '').includes('.rpi_pill'))
 const settingsEntry = registrations.get('settings.section')
 const composerEntry = registrations.get('conversation.input.left')
 if (!settingsEntry) throw new Error('apply() registered no settings.section component')
@@ -149,12 +169,6 @@ function textOf(node, out = []) {
     return out
   }
   return out
-}
-
-let failures = 0
-const check = (label, cond, extra = '') => {
-  if (cond) console.log(`  ✓ ${label}`)
-  else { failures++; console.error(`  ✗ ${label} ${extra}`) }
 }
 
 console.log('render smoke test (live API: ' + API + ')')
@@ -363,6 +377,9 @@ try {
 } finally {
   await setSession(true)
 }
+styleTags[0].textContent = 'stale rules'
+mod.apply(fakeCtx)
+check('stale stylesheet refreshed in place', styleTags.length === 1 && String(styleTags[0].textContent).includes('.rpi_pill'), String(styleTags.length))
 
 if (failures > 0) { console.error(`\n${failures} check(s) FAILED`); process.exit(1) }
 console.log('\nRender smoke test passed.')

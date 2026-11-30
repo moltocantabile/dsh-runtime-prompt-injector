@@ -136,11 +136,25 @@ const CSS = `
 .rpi_pillDot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-success-primary);flex:none}
 .rpi_pillDot[data-off="true"]{background:var(--dsw-alias-label-tertiary)}
 `
-const CSS_TAG_ID = `${PLUGIN_ID}/settings.css`
+const CSS_TAG_ID = `${PLUGIN_ID}/styles.css`
 
+/**
+ * Install this plugin's scoped CSS once per page.
+ *
+ * Called from `apply()` — not from a component effect — because the composer
+ * pill mounts whether or not the Settings page was ever opened; relying on the
+ * page's effect left the button unstyled until Settings had been visited.
+ * A tag that already exists is refreshed in place, so a hot-reloaded bundle
+ * never keeps stale rules.
+ */
 function ensureStyles(): void {
   if (typeof document === 'undefined') return
-  if (document.querySelector(`style[data-plugin-css=${JSON.stringify(CSS_TAG_ID)}]`) !== null) return
+  const selector = `style[data-plugin-css=${JSON.stringify(CSS_TAG_ID)}]`
+  const existing = document.querySelector(selector)
+  if (existing !== null) {
+    if (existing.textContent !== CSS) existing.textContent = CSS
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = PLUGIN_ID
   tag.dataset.pluginCss = CSS_TAG_ID
@@ -821,6 +835,9 @@ function ComposerToggle(props: { sessionId?: unknown }): JSX.Element {
 }
 
 export function apply(ctx: ClientContext): void {
+  // Inject CSS at module activation: both the Settings page and the composer
+  // pill depend on it, and the pill mounts without the page ever opening.
+  ensureStyles()
   ctx.effect(
     () =>
       ctx.slots.inject('settings.section', () =>
