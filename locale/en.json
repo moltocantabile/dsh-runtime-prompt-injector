@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Runtime prompt injector",
+    "description": "Watches SOUL.md and other prompt files and injects their current content into the system prompt every round. Editing a file takes effect on the next model step with no restart, as a prefix section, suffix section, or runtime context. Adds prompt_inject_status, prompt_inject_write, and prompt_inject_reload tools and a read-only status panel.",
+    "detail": "docs/DETAIL.md"
+  }
+}

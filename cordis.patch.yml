@@ -1,0 +1,33 @@
+# Official assembly layer: `dsh plugin --profile <p> add <this directory>` inserts
+# this loader entry. Runtime injection (dev_inject_plugin) does not read this file;
+# both channels share the same package.json.
+#
+# All keys below are optional — the schemastery Config supplies the same defaults,
+# so an empty `config: {}` already watches ~/.dsh/prompts/SOUL.md. Uncomment and
+# edit to add sources or change behavior. A matching override replaces the whole
+# `config`, so keep every key you rely on when editing an installed row.
+- insert:
+    - id: dsh-runtime-prompt-injector
+      name: '@dsh-external/dsh-runtime-prompt-injector'
+      config: {}
+      # config:
+      #   # Explicit watched files (the SOUL.md default is replaced by this list when set)
+      #   sources:
+      #     - path: ~/.dsh/prompts/SOUL.md
+      #       placement: prefix      # prefix | suffix | context
+      #       frame: false           # true wraps the content in a provenance frame
+      #     - path: /abs/path/to/team-rules.md
+      #       name: team-rules
+      #   # Drop-in folder: any matching new file is auto-injected
+      #   discoverDirs:
+      #     - ~/.dsh/prompts
+      #   discoverPatterns:
+      #     - '*.md'
+      #     - '*.markdown'
+      #     - '*.txt'
+      #   recursive: false
+      #   debounceMs: 150
+      #   maxBytes: 32768
+      #   defaultPlacement: prefix
+      #   registerTools: true
+      #   serveStatus: true

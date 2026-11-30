@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "运行时提示词注入器",
+    "description": "监听 SOUL.md 及其他提示词文件，每一轮都把文件当前内容注入系统提示词。修改文件后下一次模型调用立即生效、无需重启，可作为前缀段、后缀段或运行时上下文。提供 prompt_inject_status、prompt_inject_write、prompt_inject_reload 工具与只读状态面板。",
+    "detail": "docs/DETAIL.md"
+  }
+}
