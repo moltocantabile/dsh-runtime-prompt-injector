@@ -154,6 +154,38 @@ check('override update reapplies placement', overrideStore.get(ovFile)?.source.p
 check('override update reapplies editable', overrideStore.get(ovFile)?.source.agentEditable === true)
 overrideStore.dispose()
 
+console.log('10) freshness is per file, not one global window')
+const multiDir = join(root, 'multi')
+mkdirSync(multiDir, { recursive: true })
+const fileA = join(multiDir, 'a.md')
+const fileB = join(multiDir, 'b.md')
+writeFileSync(fileA, 'A1\n', 'utf8')
+writeFileSync(fileB, 'B1\n', 'utf8')
+const multi = new PromptFileStore({
+  enabled: true,
+  sources: [{ path: fileA }, { path: fileB }],
+  discoverPatterns: ['*.md'],
+  discoverDirs: [],
+  overrides: [],
+  recursive: false,
+  debounceMs: 50,
+  maxBytes: 1000,
+  defaultPlacement: 'prefix',
+  registerTools: false,
+  serveStatus: false,
+})
+multi.start()
+await sleep(260) // let the initial checks age past the poll interval
+writeFileSync(fileA, 'A2\n', 'utf8')
+writeFileSync(fileB, 'B2\n', 'utf8')
+// Read both in the same tick: a single global throttle would let the first
+// read consume the window and leave the second stale.
+const freshA = multi.get(fileA)?.text
+const freshB = multi.get(fileB)?.text
+check('first source refreshed', freshA === 'A2\n', JSON.stringify(freshA))
+check('second source refreshed in the same window', freshB === 'B2\n', JSON.stringify(freshB))
+multi.dispose()
+
 store.dispose()
 rmSync(root, { recursive: true, force: true })
 

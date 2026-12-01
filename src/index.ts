@@ -174,12 +174,51 @@ export function apply(ctx: AppContext, rawConfig: InjectorConfig | undefined): v
   }, Math.max(500, controller.current().debounceMs + 350))
   ctx.effect(() => () => clearInterval(reconcileTimer), 'runtime-prompt-injector:reconcile')
 
-  if (controller.current().registerTools) {
-    registerTools(ctx, store)
+  // Tools and the HTTP API depend on optional services. Attach them eagerly when
+  // the service is already present, and re-check on a light timer: a plugin can
+  // activate before `webServer`/`tools` exist (and hot reload can restart the
+  // carrier), in which case a one-shot lookup silently loses the route forever —
+  // the reported intermittent 404. Registration is idempotent via the flags.
+  let disposeTools: (() => void) | undefined
+  let disposeApi: (() => void) | undefined
+
+  const attach = (): void => {
+    const config = controller.current()
+    const tools = ctx.get('tools')
+    if (config.registerTools && disposeTools === undefined && tools !== undefined) {
+      try {
+        disposeTools = registerTools(ctx, store)
+      } catch (error) {
+        ctx.logger?.warn?.('runtime-prompt-injector: tool registration failed: %o', error)
+      }
+    } else if (!config.registerTools && disposeTools !== undefined) {
+      disposeTools()
+      disposeTools = undefined
+    }
+
+    // The API route is always mounted once its carrier exists: it is what the
+    // settings page uses to change configuration, including `serveStatus`.
+    // That flag gates the telemetry endpoints inside the route instead.
+    const webServer = ctx.get('webServer')
+    if (disposeApi === undefined && webServer !== undefined) {
+      try {
+        disposeApi = registerApi(ctx, { controller, store, sessions })
+      } catch (error) {
+        ctx.logger?.warn?.('runtime-prompt-injector: API route registration failed: %o', error)
+      }
+    }
   }
 
-  // JSON API consumed by the settings.section UI and the composer toggle.
-  registerApi(ctx, { controller, store, sessions })
+  attach()
+  const attachTimer = setInterval(attach, 1000)
+  ctx.effect(() => () => {
+    clearInterval(attachTimer)
+    disposeApi?.()
+    disposeApi = undefined
+    disposeTools?.()
+    disposeTools = undefined
+  }, 'runtime-prompt-injector:attach')
+  ctx.effect(() => controller.onChange(attach), 'runtime-prompt-injector:attach-config')
 
   ctx.logger?.info?.(
     `[${name}] watching ${store.list().length} prompt source(s); edits apply on the next model step`,

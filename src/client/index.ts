@@ -221,7 +221,14 @@ function ConfigPanel(): JSX.Element {
     setNote(text ? { text, isErr } : null)
   }, [])
 
-  const load = useCallback((): void => {
+  /**
+   * Load config + status, retrying a few times with backoff.
+   *
+   * The Host may still be registering its route during a reload; a single
+   * failure used to leave the page stuck on "load failed" until the user
+   * reopened Settings.
+   */
+  const load = useCallback(function attemptLoad(attempt = 0): void {
     Promise.all([
       fetchJson('/config') as Promise<ConfigResp>,
       fetchJson('/status') as Promise<StatusResp>,
@@ -234,7 +241,13 @@ function ConfigPanel(): JSX.Element {
         setStatus(Array.isArray(st?.sources) ? st.sources : [])
         say('')
       })
-      .catch((err) => say('加载失败: ' + String(err), true))
+      .catch((err) => {
+        if (attempt < 4) {
+          setTimeout(() => attemptLoad(attempt + 1), 600 * (attempt + 1))
+          return
+        }
+        say('加载失败（主机接口暂不可用）: ' + String(err), true)
+      })
   }, [say])
 
   useEffect(() => {

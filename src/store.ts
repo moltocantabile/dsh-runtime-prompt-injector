@@ -109,7 +109,12 @@ export class PromptFileStore {
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>()
   /** Last observed existence/mtime/size per file, the stat-poll freshness baseline. */
   private readonly signatures = new Map<string, { exists: boolean; mtimeMs: number; size: number }>()
-  private lastPollAt = 0
+  /**
+   * Last stat check per file. Throttling must be per path: a single global
+   * timestamp let one source consume the window, so in a multi-source setup the
+   * rest were never re-checked.
+   */
+  private readonly lastChecked = new Map<string, number>()
   private disposed = false
 
   constructor(private config: InjectorConfig) {}
@@ -163,10 +168,7 @@ export class PromptFileStore {
    */
   poll(): void {
     if (this.disposed) return
-    const now = Date.now()
-    if (now - this.lastPollAt < this.pollIntervalMs) return
-    this.lastPollAt = now
-    for (const absolutePath of this.states.keys()) this.ensureFresh(absolutePath)
+    for (const absolutePath of this.states.keys()) this.ensureFresh(absolutePath, true)
     let discoveryChanged = false
     for (const rawDir of this.config.discoverDirs) {
       const dir = expandPath(rawDir)
@@ -205,6 +207,8 @@ export class PromptFileStore {
     for (const existing of this.states.keys()) {
       if (!wanted.has(existing)) {
         this.states.delete(existing)
+        this.signatures.delete(existing)
+        this.lastChecked.delete(existing)
         this.unwatchFile(existing)
       }
     }
@@ -382,13 +386,13 @@ export class PromptFileStore {
    * the watcher-independent freshness boundary invoked from the section
    * provider on every model step.
    */
-  private ensureFresh(absolutePath: string): void {
+  private ensureFresh(absolutePath: string, force = false): void {
     if (this.disposed || !this.states.has(absolutePath)) return
     this.healFileWatcher(absolutePath)
     const now = Date.now()
-    const last = this.lastPollAt
-    if (now - last < this.pollIntervalMs) return
-    this.lastPollAt = now
+    const last = this.lastChecked.get(absolutePath) ?? 0
+    if (!force && now - last < this.pollIntervalMs) return
+    this.lastChecked.set(absolutePath, now)
     const signature = this.currentSignature(absolutePath)
     const previous = this.signatures.get(absolutePath)
     if (previous === undefined

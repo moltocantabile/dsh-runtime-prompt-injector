@@ -118,9 +118,16 @@ export function validateConfigPayload(input: unknown): Partial<Config> | string 
   return out as Partial<Config>
 }
 
-export function registerApi(ctx: Context, deps: ApiDeps): void {
+/**
+ * Register the JSON API route and return its disposer.
+ *
+ * The caller must already hold a context in which `webServer` is available
+ * (`ctx.inject(['webServer'], …)`); reading the service once at plugin start
+ * loses the route for good when the carrier is not up yet.
+ */
+export function registerApi(ctx: Context, deps: ApiDeps): () => void {
   const webServer = ctx.get('webServer') as WebServerLike | undefined
-  if (webServer === undefined) return
+  if (webServer === undefined) return () => {}
   const { controller, store, sessions } = deps
 
   const send = (res: ServerResponseLike, code: number, obj: unknown): void => {
@@ -128,15 +135,21 @@ export function registerApi(ctx: Context, deps: ApiDeps): void {
     res.end(JSON.stringify(obj))
   }
 
-  ctx.effect(
-    () =>
-      webServer.register({
+  return webServer.register({
         kind: 'prefix',
         path: API_PREFIX,
         handler: async (req, res) => {
           try {
             const url = new URL(req.url ?? '/', 'http://localhost')
             const path = url.pathname.replace(new RegExp(`^${API_PREFIX}`), '') || '/'
+
+            // `serveStatus` gates the telemetry endpoints only. The route itself
+            // must stay mounted: disabling it from the settings page would also
+            // disable the API that can turn it back on (a self-lock).
+            const statusEndpoints = path === '/status' || path === '/session'
+            if (!controller.current().serveStatus && statusEndpoints) {
+              return send(res, 404, { ok: false, error: 'status API disabled in settings' })
+            }
 
             if (req.method === 'GET' && path === '/config') {
               return send(res, 200, { ok: true, config: controller.current(), configPath: controller.configPath() })
@@ -210,7 +223,5 @@ export function registerApi(ctx: Context, deps: ApiDeps): void {
             return send(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
           }
         },
-      }),
-    'runtime-prompt-injector:api',
-  )
+  })
 }

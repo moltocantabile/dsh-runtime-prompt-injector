@@ -10,7 +10,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { expandPath, type Placement } from './config.ts'
 import type { PromptFileStore, SourceState } from './store.ts'
@@ -39,6 +39,17 @@ export function sourceView(state: SourceState) {
   }
 }
 
+/**
+ * Write through a sibling temp file and rename, so a crash mid-write cannot
+ * leave a prompt file truncated. The watcher sees one final event, not a
+ * partial file.
+ */
+function writeFileAtomic(target: string, content: string): void {
+  const temp = `${target}.tmp-${process.pid}-${Date.now()}`
+  writeFileSync(temp, content, 'utf8')
+  renameSync(temp, target)
+}
+
 /** Resolve a tool-supplied path to a known source, or explain why it is unknown. */
 function requireSource(store: PromptFileStore, rawPath: string) {
   const absolutePath = expandPath(String(rawPath))
@@ -60,14 +71,18 @@ const STATUS_OUTPUT = {
 }
 
 /**
- * Register the control tools. All registrations are effects on `ctx`, so plugin
- * unload removes them automatically. No-op when the `tools` service is absent.
+ * Register the control tools and return one disposer for all of them.
+ *
+ * The caller must already hold a context in which `tools` is available
+ * (`ctx.inject(['tools'], …)`), and owns the returned disposer so the settings
+ * switch can add and remove the tools without a reload.
  */
-export function registerTools(ctx: Context, store: PromptFileStore): void {
+export function registerTools(ctx: Context, store: PromptFileStore): () => void {
   const tools = ctx.get('tools')
-  if (tools === undefined) return
+  if (tools === undefined) return () => {}
+  const disposers: Array<() => void> = []
 
-  ctx.effect(() => tools.register(defineTool({
+  disposers.push(tools.register(defineTool({
     name: 'prompt_inject_status',
     description:
       'List the runtime prompt injection sources (e.g. SOUL.md and other prompt files), '
@@ -76,9 +91,9 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
     parameters: {},
     output: STATUS_OUTPUT,
     execute: () => Promise.resolve({ sources: store.list().map(sourceView), notice: null }),
-  })), 'runtime-prompt-injector:status-tool')
+  })))
 
-  ctx.effect(() => tools.register(defineTool({
+  disposers.push(tools.register(defineTool({
     name: 'prompt_inject_write',
     description:
       'Create or replace a runtime prompt file whose content is injected into the system prompt '
@@ -110,7 +125,7 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
     execute: async (args) => {
       const absolutePath = expandPath(String(args.path))
       mkdirSync(dirname(absolutePath), { recursive: true })
-      writeFileSync(absolutePath, String(args.content), 'utf8')
+      writeFileAtomic(absolutePath, String(args.content))
       // Discovery watches the directory; give the watcher a deterministic path by
       // reconciling immediately, then force the read so the next step is current.
       store.rescan()
@@ -127,9 +142,9 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
       }
       return { sources: store.list().map(sourceView), notice: null }
     },
-  })), 'runtime-prompt-injector:write-tool')
+  })))
 
-  ctx.effect(() => tools.register(defineTool({
+  disposers.push(tools.register(defineTool({
     name: 'prompt_inject_reload',
     description:
       'Force an immediate re-read of one watched prompt file, or all of them when no path is given. '
@@ -161,9 +176,9 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
       }
       return { sources: store.list().map(sourceView), notice: null }
     },
-  })), 'runtime-prompt-injector:reload-tool')
+  })))
 
-  ctx.effect(() => tools.register(defineTool({
+  disposers.push(tools.register(defineTool({
     name: 'prompt_inject_read',
     description:
       'Read one watched prompt file with line numbers, plus its placement and whether it is editable. '
@@ -218,9 +233,9 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
         rawBytes: Buffer.byteLength(content, 'utf8'),
       }
     },
-  })), 'runtime-prompt-injector:read-tool')
+  })))
 
-  ctx.effect(() => tools.register(defineTool({
+  disposers.push(tools.register(defineTool({
     name: 'prompt_inject_edit',
     description:
       'Edit a watched prompt file in place by replacing an exact string — the same contract as the '
@@ -278,7 +293,7 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
       const after = args.replace_all === true
         ? before.split(oldString).join(newString)
         : before.replace(oldString, newString)
-      writeFileSync(source.absolutePath, after, 'utf8')
+      writeFileAtomic(source.absolutePath, after)
       store.reload(source.absolutePath)
       const refreshed = store.get(source.absolutePath)
       return {
@@ -293,5 +308,11 @@ export function registerTools(ctx: Context, store: PromptFileStore): void {
         notice: 'Saved; the new content applies on the next model step.',
       }
     },
-  })), 'runtime-prompt-injector:edit-tool')
+  })))
+
+  return () => {
+    for (const dispose of disposers.reverse()) {
+      try { dispose() } catch { /* already unregistered */ }
+    }
+  }
 }
